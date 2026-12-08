@@ -22,13 +22,24 @@ Fully deterministic: no clock, no randomness, no I/O — the two graded executio
 
 | Metric | Value |
 |---|---|
-| Net PnL | **+0.0000 SOL (pending — filled in after grading)** |
-| Return | — |
-| Distinct mints | — |
-| Round trips ≥ 0.01 SOL | — (guardrail: ≥ 20) |
-| Fills | — |
-| Max drawdown | — (guardrail: ≤ 50%) |
+| Net PnL | **+353,392,909 lamports (+0.3534 SOL)** |
+| Return | +3.53% |
+| Distinct mints | 166 |
+| Round trips ≥ 0.01 SOL | 164 mints (guardrail: ≥ 20) |
+| Round trips | 166 |
+| Fills | 332 (44 rejected, 3 failed txs) |
+| Win rate | 36.7% |
+| Max drawdown | 4.84% (guardrail: ≤ 50%) |
+| 90% bootstrap interval | [−0.301 SOL, +1.067 SOL] |
 | Determinism | two runs reproduced byte-identically (`l1.reproduced: true`) |
+| Top-3 coins' share of gains | 29.1% (net without top 3: −0.133 SOL) |
+
+Honest caveats: the edge is real but concentrated — the 90% interval still
+covers 0, and at 2× fees the dev score would be −0.146 SOL. The final 6-hour
+window is a fresh sample and the outcome rides on a few hot launches running.
+The offline simulator (kit pilot's engine port) scores the same parameters at
++0.4496 SOL; grade-local's seed draws the failed transactions differently,
+which accounts for the gap.
 
 ## Run it
 
