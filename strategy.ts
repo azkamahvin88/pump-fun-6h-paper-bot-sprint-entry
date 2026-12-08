@@ -457,7 +457,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
         const upBps = Math.floor((price / createPrice - 1) * 10_000);
         if (upBps < p.hotMinUpBps) continue;
         // Sitting near its young high: the burst is still alive, not fading.
-        if (high <= 0 || price * BPS < high * BigInt(p.hotNearHighBps)) continue;
+        if (high <= 0 || price * 10_000 < high * p.hotNearHighBps) continue;
         tier = 'hot';
       } else if (age >= p.warmMinAge && age <= p.warmMaxAge) {
         // WARM: second wave with fresh inflow.
@@ -470,7 +470,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
         if (upBps < p.warmMinUpBps) continue;
         // Near the window high and still accelerating: newer-half net flow
         // at least the older half's.
-        if (st.high <= 0 || price * BPS < st.high * BigInt(p.warmNearHighBps)) continue;
+        if (st.high <= 0 || price * 10_000 < st.high * p.warmNearHighBps) continue;
         const mid = slot - Math.floor(p.warmWindow / 2);
         let netOld = 0n;
         let netNew = 0n;
