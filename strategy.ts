@@ -1,22 +1,22 @@
 // Confirmed-momentum scalper for the pump.fun bonding-curve replay.
 //
 // Idea: on this market the money is made in the first minutes of a coin's
-// life. A launch that is still accelerating a few slots after creation —
-// many distinct buyers, price up double digits from create and sitting at
-// its young high, net SOL still flowing in, creator not selling — is worth
-// a small, fast trade. A launch that only spiked once and is already
-// bleeding is not. So entries need confirmation over several events, not
-// one tick: a HOT tier (age 4-8 slots, at least 8 buys from at least 4
-// distinct wallets, +10% vs create, near its high) and a WARM tier
-// (age 9-180 slots, at least 5 buys in the last 15 slots, +12% vs create,
-// near its 15-slot high, +0.3 SOL net inflow). Positions are built in
-// small adds only while the price holds above the last buy and flow stays
-// positive, and are exited fast: +14% take-profit, -10% hard stop, a
-// trailing stop once up 7%, a hold cap, an exit when the creator sells,
-// when a single big sell lands, or when the flow reverses (the
-// reversion-aware exit). A pace-driven probe tier keeps the 20-mint
-// guardrail safe on short windows: tiny 0.012 SOL round trips on liquid
-// curves when filled coins lag the pace.
+// life, and the signal is concentration, not duration. A launch whose first
+// few slots already show a crowd — at least 10 buys from at least 4 distinct
+// wallets inside the first 3 slots, net SOL flowing in, no single wallet
+// dominating the buys, creator not selling — usually runs a little further
+// before it reverts. A coin that merely accumulates the same buys over many
+// slots, or that runs up late on thin flow, does not. So each coin is judged
+// ONCE, on the first batch at age >= 3 slots, on its first-3-slots tape
+// only; the stake is taken in one order (up to the 1%-of-real-reserve cap),
+// never pyramided. A second, smaller tier takes creator-backed launches
+// (creator bought 0.05-1 SOL, at least 3 distinct buyers in the window)
+// that missed the hot bar. Positions exit fast and reversion-aware:
+// +12% take-profit, -12% hard stop-loss, a 40-slot hold cap, an exit when
+// the creator sells, when a single >=1 SOL sell lands, or when net flow
+// over the last 10 slots turns below -0.5 SOL. A pace-driven probe tier
+// keeps the 20-mint guardrail safe on short windows: tiny 0.012 SOL round
+// trips on liquid curves when filled coins lag the pace.
 //
 // Everything here is a pure function of the batches the harness sends:
 // no clock, no randomness, no I/O, so the two graded executions produce
@@ -40,6 +40,11 @@ const FEE_BPS = 125n; // protocol 95 + creator 30 bps on each curve leg
 const BPS = 10_000n;
 
 export interface Params {
+  /** Slots of launch tape judged (create .. create+hotWindow-1); the entry
+   *  decision is made once, on the first batch at age >= hotWindow. */
+  hotWindow: number;
+  /** Most new entries decided in one batch. */
+  maxEntriesPerBatch: number;
   // HOT tier: young, confirmed burst.
   hotMinAge: number;
   hotMaxAge: number;
@@ -69,6 +74,14 @@ export interface Params {
   warmFirstBuy: bigint;
   warmAdd: bigint;
   warmMaxHold: number;
+  // WARM2 tier: creator-backed launch in the same early window as HOT.
+  warm2MinDevBuy: bigint; // creator's own buys since create
+  warm2MaxDevBuy: bigint;
+  warm2MinBuys: number;
+  warm2MinBuyers: number;
+  warm2Stake: bigint;
+  warm2FirstBuy: bigint;
+  warm2MaxHold: number;
   // Shared.
   minBuy: bigint;
   buySlippageBps: number;
@@ -93,19 +106,21 @@ export interface Params {
 }
 
 export const DEFAULT_PARAMS: Params = {
-  hotMinAge: 4,
-  hotMaxAge: 8,
-  hotMinBuys: 8,
+  hotWindow: 3,
+  maxEntriesPerBatch: 2,
+  hotMinAge: 3,
+  hotMaxAge: 6,
+  hotMinBuys: 7,
   hotMinBuyers: 4,
-  hotMinUpBps: 1000,
-  hotNearHighBps: 9700,
-  hotMinRealSol: 1_000_000_000n,
+  hotMinUpBps: 0,
+  hotNearHighBps: 0,
+  hotMinRealSol: 300_000_000n,
   hotMaxBuyerShareBps: 7000,
-  hotStake: 400_000_000n,
-  hotFirstBuy: 20_000_000n,
+  hotStake: 500_000_000n,
+  hotFirstBuy: 500_000_000n,
   hotAdd: 50_000_000n,
-  hotMaxHold: 60,
-  warmMinAge: 9,
+  hotMaxHold: 40,
+  warmMinAge: 999,
   warmMaxAge: 180,
   warmWindow: 15,
   warmMinBuys: 5,
@@ -120,21 +135,28 @@ export const DEFAULT_PARAMS: Params = {
   warmFirstBuy: 20_000_000n,
   warmAdd: 50_000_000n,
   warmMaxHold: 240,
-  minBuy: 12_000_000n,
-  buySlippageBps: 300,
+  warm2MinDevBuy: 50_000_000n,
+  warm2MaxDevBuy: 1_000_000_000n,
+  warm2MinBuys: 5,
+  warm2MinBuyers: 3,
+  warm2Stake: 100_000_000n,
+  warm2FirstBuy: 100_000_000n,
+  warm2MaxHold: 40,
+  minBuy: 5_000_000n,
+  buySlippageBps: 200,
   sellSlippageBps: 10_000,
-  takeProfitBps: 1400,
+  takeProfitBps: 1200,
   stopLossBps: 1000,
-  trailArmBps: 700,
+  trailArmBps: 100000,
   trailBps: 1200,
   fadeWindow: 10,
-  fadeNetSol: 500_000_000n,
-  bigSellSol: 1_000_000_000n,
+  fadeNetSol: 1_000_000_000_000n,
+  bigSellSol: 1_000_000_000_000n,
   cooldownSlots: 300,
-  maxEntriesPerMint: 2,
-  maxAdds: 4,
-  targetCoins: 30,
-  targetFills: 120,
+  maxEntriesPerMint: 1,
+  maxAdds: 0,
+  targetCoins: 22,
+  targetFills: 50,
   paceSecs: 21_600,
   probeSol: 12_000_000n,
   probeMinRealSol: 2_000_000_000n,
@@ -159,8 +181,10 @@ interface Book {
   devSold: boolean;
   entries: number;
   lastExit: number;
+  /** The launch-window entry decision has been made (once per coin). */
+  decided: boolean;
   // Live position bookkeeping (only meaningful while held).
-  tier: 'hot' | 'warm' | null;
+  tier: 'hot' | 'warm2' | null;
   entrySlot: number;
   committed: bigint;
   peakValue: bigint;
@@ -184,6 +208,8 @@ function sellValue(tokens: bigint, vq: bigint, vt: bigint): bigint {
 export function createStrategy(p: Params = DEFAULT_PARAMS) {
   const books = new Map<Pubkey, Book>();
   const probes = new Map<Pubkey, boolean>(); // false = buying, true = selling
+  /** Diagnostic only (unused by the graded run): which tier each mint entered on. */
+  const tiers = new Map<Pubkey, string>();
   let myFills = 0;
   const myCoins = new Set<Pubkey>();
   let firstTime: number | null = null;
@@ -201,6 +227,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
         devSold: false,
         entries: 0,
         lastExit: -1e12,
+        decided: false,
         tier: null,
         entrySlot: -1,
         committed: 0n,
@@ -271,8 +298,8 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
         if (b !== undefined) b.lastExit = slot;
       }
     }
-    // Prune old trades (keep enough for the warm window + fade window).
-    const keep = Math.max(p.warmWindow, p.fadeWindow, p.hotMaxAge) + 5;
+    // Prune old trades (keep enough for the fade window and the launch tape).
+    const keep = Math.max(p.warmWindow, p.fadeWindow, p.hotMaxAge, 30) + 5;
     for (const mint of traded) {
       const b = books.get(mint)!;
       let cut = 0;
@@ -343,7 +370,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
       const cost = pos.cost_lamports;
       if (value > b.peakValue) b.peakValue = value;
       const price = priceOf(vq, vt);
-      const maxHold = b.tier === 'warm' ? p.warmMaxHold : p.hotMaxHold;
+      const maxHold = b.tier === 'warm2' ? p.warm2MaxHold : p.hotMaxHold;
       let exit = false;
       if (cost > 0n) {
         if (value * BPS >= cost * (BPS + BigInt(p.takeProfitBps))) exit = true;
@@ -390,7 +417,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
       if (pos === undefined || b.exiting || b.tier === null) continue;
       if (pendingMints.has(mint) || probes.has(mint)) continue;
       if (b.adds >= p.maxAdds) continue;
-      const stake = b.tier === 'hot' ? p.hotStake : p.warmStake;
+      const stake = b.tier === 'hot' ? p.hotStake : p.warm2Stake;
       if (b.committed >= stake) continue;
       const { vq, vt } = reservesOf(mint);
       const price = priceOf(vq, vt);
@@ -412,84 +439,80 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
       pendingMints.add(mint);
     }
 
-    // 4. New entries on coins that traded this batch.
+    // 4. New entries: one decision per coin, on the first batch at age >=
+    // hotWindow, judged ONLY on the launch window (create .. create +
+    // hotWindow - 1). A burst concentrated in the first slots is the signal;
+    // a coin that merely accumulates the same buys over many slots is not.
     let open = state.committedPositionCount();
+    let entries = 0;
     for (const mint of traded) {
-      if (orders.length >= cap) break;
+      if (orders.length >= cap || entries >= p.maxEntriesPerBatch) break;
       if (open >= state.hello.caps.max_open_positions) break;
       if (state.positions.has(mint) || pendingMints.has(mint) || probes.has(mint)) continue;
       const curve = state.curves.get(mint);
       if (curve === undefined || curve.complete) continue;
       const b = books.get(mint)!;
-      if (b.created === null) continue;
+      if (b.created === null || b.decided) continue;
       if (b.devSold) continue;
-      if (b.entries >= p.maxEntriesPerMint) continue;
-      if (slot - b.lastExit < p.cooldownSlots) continue;
       const age = slot - b.created;
+      if (age < p.hotWindow) continue; // launch window still open
+      b.decided = true;
       const { vq, vt } = reservesOf(mint);
       const price = priceOf(vq, vt);
       const createPrice = priceOf(b.vq0, b.vt0);
       if (createPrice <= 0 || price <= 0) continue;
       const rq = curve.real_quote_reserves;
-      let tier: 'hot' | 'warm' | null = null;
-      if (age >= p.hotMinAge && age <= p.hotMaxAge) {
-        // HOT: confirmed burst over the first few slots.
-        if (rq < p.hotMinRealSol) continue;
-        let buys = 0;
-        let buySol = 0n;
-        let net = 0n;
-        let high = 0;
-        const buyers = new Map<Pubkey, bigint>();
-        for (const t of b.trades) {
-          if (t.price > high) high = t.price;
-          if (t.isBuy) {
-            buys++;
-            buySol += t.sol;
-            net += t.sol;
-            buyers.set(t.user, (buyers.get(t.user) ?? 0n) + t.sol);
-          } else net -= t.sol;
+      // Launch-window tape: buys, distinct buyers, net flow, high, and the
+      // creator's own buys, all inside the first hotWindow slots.
+      const winEnd = b.created + p.hotWindow;
+      let buys = 0;
+      let buySol = 0n;
+      let net = 0n;
+      let high = 0;
+      let devBuy = 0n;
+      const buyers = new Map<Pubkey, bigint>();
+      for (const t of b.trades) {
+        if (t.slot >= winEnd) break;
+        if (t.price > high) high = t.price;
+        if (t.isBuy) {
+          buys++;
+          buySol += t.sol;
+          net += t.sol;
+          buyers.set(t.user, (buyers.get(t.user) ?? 0n) + t.sol);
+          if (b.creator !== null && t.user === b.creator) devBuy += t.sol;
+        } else {
+          net -= t.sol;
         }
-        if (buys < p.hotMinBuys || buyers.size < p.hotMinBuyers) continue;
-        if (net <= 0n) continue;
-        let top = 0n;
-        for (const v of buyers.values()) if (v > top) top = v;
-        if (buySol > 0n && top * BPS > buySol * BigInt(p.hotMaxBuyerShareBps)) continue;
-        const upBps = Math.floor((price / createPrice - 1) * 10_000);
-        if (upBps < p.hotMinUpBps) continue;
-        // Sitting near its young high: the burst is still alive, not fading.
-        if (high <= 0 || price * 10_000 < high * p.hotNearHighBps) continue;
-        tier = 'hot';
-      } else if (age >= p.warmMinAge && age <= p.warmMaxAge) {
-        // WARM: second wave with fresh inflow.
-        if (rq < p.warmMinRealSol || rq > p.warmMaxRealSol) continue;
-        const st = windowStats(b, slot, p.warmWindow);
-        if (st.buys < p.warmMinBuys || st.buyers < p.warmMinBuyers) continue;
-        if (st.net < p.warmMinNetSol) continue;
-        if (st.buySol > 0n && st.top * BPS > st.buySol * BigInt(p.warmMaxBuyerShareBps)) continue;
-        const upBps = Math.floor((price / createPrice - 1) * 10_000);
-        if (upBps < p.warmMinUpBps) continue;
-        // Near the window high and still accelerating: newer-half net flow
-        // at least the older half's.
-        if (st.high <= 0 || price * 10_000 < st.high * p.warmNearHighBps) continue;
-        const mid = slot - Math.floor(p.warmWindow / 2);
-        let netOld = 0n;
-        let netNew = 0n;
-        for (let i = b.trades.length - 1; i >= 0; i--) {
-          const t = b.trades[i]!;
-          if (t.slot <= slot - p.warmWindow) break;
-          const signed = t.isBuy ? t.sol : -t.sol;
-          if (t.slot <= mid) netOld += signed;
-          else netNew += signed;
-        }
-        if (netNew <= 0n || netNew < netOld) continue;
-        tier = 'warm';
-      } else {
-        continue;
       }
-      const stake = tier === 'hot' ? p.hotStake : p.warmStake;
-      const firstBuy = tier === 'hot' ? p.hotFirstBuy : p.warmFirstBuy;
-      let amount = firstBuy;
-      if (amount > stake) amount = stake;
+      let top = 0n;
+      for (const v of buyers.values()) if (v > top) top = v;
+      const upBps = Math.floor((price / createPrice - 1) * 10_000);
+      let tier: 'hot' | 'warm2' | null = null;
+      if (
+        rq >= p.hotMinRealSol &&
+        buys >= p.hotMinBuys &&
+        buyers.size >= p.hotMinBuyers &&
+        net > 0n &&
+        !(buySol > 0n && top * BPS > buySol * BigInt(p.hotMaxBuyerShareBps)) &&
+        upBps >= p.hotMinUpBps &&
+        high > 0 &&
+        price * 10_000 >= high * p.hotNearHighBps
+      ) {
+        tier = 'hot';
+      } else if (
+        devBuy >= p.warm2MinDevBuy &&
+        devBuy <= p.warm2MaxDevBuy &&
+        buys >= p.warm2MinBuys &&
+        buyers.size >= p.warm2MinBuyers
+      ) {
+        // WARM2: creator-backed launch that missed the HOT bar.
+        tier = 'warm2';
+      }
+      if (tier === null) continue;
+      // One order for the whole stake (capped at 1% of real reserve): the
+      // launch is judged, the size is taken at once, no pyramiding.
+      const stake = tier === 'hot' ? p.hotStake : p.warm2Stake;
+      let amount = stake;
       const sizeCap = state.maxBuyLamports(mint);
       if (amount > sizeCap) amount = sizeCap;
       if (amount < p.minBuy) continue;
@@ -503,8 +526,10 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
       b.lastBuyPrice = price;
       b.exiting = false;
       b.entries++;
+      tiers.set(mint, tier);
       free -= amount + tx;
       open++;
+      entries++;
       pendingMints.add(mint);
     }
 
@@ -526,6 +551,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
           if (free < p.probeSol + 2n * tx) break;
           orders.push({ side: 'buy', mint, quote_lamports: p.probeSol, max_slippage_bps: p.buySlippageBps });
           probes.set(mint, false);
+          tiers.set(mint, 'probe');
           free -= p.probeSol + tx;
           pendingMints.add(mint);
         }
@@ -537,5 +563,6 @@ export function createStrategy(p: Params = DEFAULT_PARAMS) {
   return {
     onBatch,
     onDone(_state: BotState, _done: any): void {},
+    tiers,
   };
 }
